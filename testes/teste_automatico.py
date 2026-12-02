@@ -290,6 +290,10 @@ async def main():
         checar(not await pg.is_visible('#sig2Card'), 'Uma assinatura: o quadro da 2ª assinatura continua visível')
         await pg.fill('#cfgSig1Name', 'Professora Fictícia de Teste')
         await pg.fill('#cfgSig1Role', 'Professora Orientadora das Olimpíadas do Conhecimento')
+        data_padrao = await pg.input_value('#cfgLocationDate')
+        checar(re.match(r'^Brasília - DF, [a-zç]+ de \d{4}$', data_padrao) is not None,
+               f'v11.14: a data automática não deveria ter o dia ({data_padrao})')
+        info['data_padrao'] = data_padrao
         await pg.fill('#cfgLocationDate', 'Brasília, dezembro de 2026')
         await pg.fill('#cfgHistIntro', 'Este documento apresenta o histórico de participação do(a) estudante nas Olimpíadas do '
                       'Conhecimento realizadas ao longo do ano de {ANO}, registrando as competições das quais participou e as respectivas premiações obtidas.')
