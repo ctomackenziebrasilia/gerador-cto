@@ -293,15 +293,15 @@ async def main():
         await pg.fill('#cfgLocationDate', 'Brasília, dezembro de 2026')
         await pg.fill('#cfgHistIntro', 'Este documento apresenta o histórico de participação do(a) estudante nas Olimpíadas do '
                       'Conhecimento realizadas ao longo do ano de {ANO}, registrando as competições das quais participou e as respectivas premiações obtidas.')
-        # v11.12: tamanho da rubrica (imagem fictícia de 1 pixel, só para o teste)
+        # v11.12/v11.13: tamanho da rubrica (1ª assinatura) (imagem fictícia de 1 pixel, só para o teste)
         import base64
         rub = SAIDA / 'rubrica_ficticia.png'
         rub.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='))
         await pg.set_input_files('#InputUploadSig1', str(rub))
-        await pg.evaluate("() => { const e = document.getElementById('cfgSigScale'); e.value = 150; e.dispatchEvent(new Event('input')); }")
+        await pg.evaluate("() => { const e = document.getElementById('cfgSig1Scale'); e.value = 150; e.dispatchEvent(new Event('input')); }")
         await pg.wait_for_timeout(500)
         alt = await pg.evaluate("[...document.querySelectorAll('#previewScaleContainer img')].map(i => i.style.height).filter(h => h)")
-        checar('60px' in alt and (await pg.inner_text('#cfgSigScaleLabel')) == '150%',
+        checar('60px' in alt and (await pg.inner_text('#cfgSig1ScaleLabel')) == '150%',
                f'Tamanho da rubrica: 150% deveria dar 60 px ({alt})')
         info['tamanho_rubrica'] = f'150% → {sorted(set(alt))}'
         doc = await pg.inner_text('#previewScaleContainer')
