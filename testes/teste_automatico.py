@@ -9,7 +9,8 @@ O teste cria uma planilha fictícia em testes/saida/ (nunca usar dados reais),
 abre o index.html local num navegador invisível, servindo as bibliotecas de vendor/,
 e confere: carregamento, PDFs (certificado, histórico, todos), folha de controle com
 3 mesas, Painel de Consulta sem e-mails/termo/turma, nada gravado no navegador,
-janela de e-mails com escolha de olimpíadas, filtro de várias olimpíadas no painel, celular sem rolagem lateral, proteção contra HTML vindo da planilha e console sem erros.
+janela de e-mails com escolha de olimpíadas, filtro de várias olimpíadas no painel,
+ordem por premiações (v11.9), título/assinatura única/texto do histórico (v11.9), celular sem rolagem lateral, proteção contra HTML vindo da planilha e console sem erros.
 Termina com "TUDO CERTO" ou com a lista de falhas.
 """
 import asyncio, json, os, re, sys
@@ -40,7 +41,17 @@ LINHAS = [
 ]
 
 
-def criar_planilha(trocar_colunas=False):
+OIMSF = 'Olimpíada Internacional Matemática Sem Fronteiras'
+# v11.9: premiações com complemento (Nacional/Regional) para a planilha de ordenação
+LINHAS_OIMSF = [
+    ('realizada', 'aceito', 12345, 'Ana Fictícia Souza', '1A', OIMSF, 'OIMSF', 2026, 'Prata Nacional', '', '', ''),
+    ('realizada', 'aceito', 12345, 'Ana Fictícia Souza', '1A', OIMSF, 'OIMSF', 2026, 'Prata Regional', '', '', ''),
+    ('realizada', 'aceito', 90123, 'Igor Imaginário', '3B', OIMSF, 'OIMSF', 2026, 'Ouro Regional', '', '', ''),
+    ('realizada', 'pendente', 23456, 'Bruno Teste Lima', '2B', OIMSF, 'OIMSF', 2026, 'Bronze Nacional', '', '', ''),
+]
+
+
+def criar_planilha(trocar_colunas=False, extras=None):
     """trocar_colunas=True cria uma planilha com OLIMPÍADA e PREMIAÇÃO trocadas (para testar o aviso)."""
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -51,13 +62,14 @@ def criar_planilha(trocar_colunas=False):
         cab[5], cab[8] = cab[8], cab[5]
     for j, h in enumerate(cab, 1):
         ws.cell(row=3, column=j, value=h)
-    for i, linha in enumerate(LINHAS):
+    for i, linha in enumerate(LINHAS + (extras or [])):
         linha = list(linha)
         if trocar_colunas:
             linha[5], linha[8] = linha[8], linha[5]
         for j, v in enumerate(linha, 1):
             ws.cell(row=4 + i, column=j, value=v)
-    caminho = SAIDA / ('planilha_colunas_trocadas.xlsx' if trocar_colunas else 'planilha_ficticia.xlsx')
+    caminho = SAIDA / ('planilha_colunas_trocadas.xlsx' if trocar_colunas else
+                       'planilha_ficticia_oimsf.xlsx' if extras else 'planilha_ficticia.xlsx')
     wb.save(caminho)
     return str(caminho)
 
@@ -85,7 +97,7 @@ async def main():
             else:
                 await r.abort()
 
-        async def nova_pagina(**kw):
+        async def nova_pagina(arquivo=None, **kw):
             ctx = await navegador.new_context(accept_downloads=True, **kw)
             pg = await ctx.new_page()
             await pg.route('**/*', rota)
@@ -93,7 +105,7 @@ async def main():
             pg.on('console', lambda m: avisos.append(m.text) if m.type == 'error' else None)
             await pg.goto('http://teste.local/index.html')
             await pg.wait_for_timeout(1200)
-            await pg.set_input_files('#GlobalQuickFileInput', xlsx)
+            await pg.set_input_files('#GlobalQuickFileInput', arquivo or xlsx)
             await pg.wait_for_timeout(1500)
             return pg
 
@@ -238,6 +250,71 @@ async def main():
         await pg.wait_for_timeout(400)
         marcadas = await pg.evaluate("document.querySelectorAll('#csOlympiadList input:checked').length")
         checar(marcadas == 2, f'Folha de controle deveria abrir com as 2 olimpíadas do painel ({marcadas})')
+
+        # v11.9: ordem por premiações, medalhas que contam, título, frase, uma assinatura, texto do histórico e "Prata Nacional"
+        pg = await nova_pagina(criar_planilha(extras=LINHAS_OIMSF), viewport={'width': 1400, 'height': 900})
+        await pg.select_option('#filterYear', '2026')
+        await pg.select_option('#sortMode', 'medals')
+        await pg.wait_for_timeout(300)
+        nomes = await pg.evaluate("[...document.querySelectorAll('#studentListContainer .stu-name')].map(e => e.textContent.trim())")
+        checar(len(nomes) >= 3 and nomes[0].startswith('1ºAna') and nomes[1].startswith('2ºIgor') and nomes[2].startswith('3ºBruno'),
+               f'Ordem por premiações inesperada ({nomes[:3]})')
+        await pg.fill('#topNInput', '3')
+        await pg.wait_for_timeout(300)
+        checar((await pg.inner_text('#studentCounterBadge')).startswith('3 '), 'Só os 3 primeiros: contagem errada')
+        for t in ('bronze', 'mencao'):
+            await pg.uncheck(f'.medal-count-chk[value="{t}"]')
+        await pg.fill('#topNInput', '')
+        await pg.wait_for_timeout(300)
+        so_op = await pg.inner_text('#studentCounterBadge')
+        checar(so_op.startswith('5 '), f'Só Ouro e Prata: deveria mostrar 5 alunos ({so_op})')
+        await pg.fill('#topNInput', '4')
+        await pg.wait_for_timeout(300)
+        empate = await pg.inner_text('#sortInfo')
+        checar((await pg.inner_text('#studentCounterBadge')).startswith('5 ') and 'Empate na 4' in empate,
+               f'Empate na 4ª posição não apareceu ({empate})')
+        info['ordem_premiacoes'] = f'{nomes[:4]} | só ouro/prata: {so_op} | {empate.splitlines()[-1]}'
+        await pg.screenshot(path=str(SAIDA / '6_ordem_premiacoes.png'))
+        for t in ('bronze', 'mencao'):
+            await pg.check(f'.medal-count-chk[value="{t}"]')
+        await pg.fill('#topNInput', '')
+        await pg.wait_for_timeout(300)
+        await pg.click('[data-view-target="config"]')
+        await pg.fill('#cfgCertTitle', 'Certificado de Destaque Olímpico – 2026')
+        await pg.fill('#cfgCertPreName', 'O Centro de Treinamento Olímpico certifica que')
+        await pg.check('#cfgUseCustomText')
+        await pg.fill('#cfgCustomText', 'recebe este certificado em reconhecimento à sua dedicação, ao seu empenho e à excelência '
+                      'demonstrada em sua trajetória nas Olimpíadas do Conhecimento ao longo do ano de {ANO}.\n'
+                      'Como reconhecimento de seu desempenho, destacamos as seguintes conquistas:')
+        await pg.check('#cfgSingleSig')
+        checar(not await pg.is_visible('#sig2Card'), 'Uma assinatura: o quadro da 2ª assinatura continua visível')
+        await pg.fill('#cfgSig1Name', 'Professora Fictícia de Teste')
+        await pg.fill('#cfgSig1Role', 'Professora Orientadora das Olimpíadas do Conhecimento')
+        await pg.fill('#cfgLocationDate', 'Brasília, dezembro de 2026')
+        await pg.fill('#cfgHistIntro', 'Este documento apresenta o histórico de participação do(a) estudante nas Olimpíadas do '
+                      'Conhecimento realizadas ao longo do ano de {ANO}, registrando as competições das quais participou e as respectivas premiações obtidas.')
+        await pg.wait_for_timeout(500)
+        doc = await pg.inner_text('#previewScaleContainer')
+        checar('Destaque Olímpico' in doc.title() or 'DESTAQUE OLÍMPICO' in doc.upper(), 'Título do certificado não mudou')
+        checar('certifica que' in doc and 'PRATA NACIONAL' in doc.upper() and 'PRATA REGIONAL' in doc.upper(),
+               'Certificado: frase acima do nome ou "Prata Nacional/Regional" não apareceram')
+        checar('Direção Pedagógica'.upper() not in doc.upper(), 'Uma assinatura: a 2ª assinatura continua no documento')
+        await pg.screenshot(path=str(SAIDA / '7_certificado_destaque.png'))
+        await baixar(pg, '#btnPrintSingle', 'certificado_destaque')
+        await pg.click('[data-view-target="alunos"]')
+        await pg.click('#tabModeHist')
+        await pg.wait_for_timeout(800)
+        doc = await pg.inner_text('#previewScaleContainer')
+        checar('Este documento apresenta' in doc and 'ano de 2026' in doc, 'Histórico: texto de apresentação não apareceu')
+        await pg.screenshot(path=str(SAIDA / '8_historico_texto.png'))
+        await baixar(pg, '#btnPrintSingle', 'historico_texto')
+        await pg.click('#btnMoreMenu')
+        await pg.click('#btnOpenControlSheet')
+        await pg.wait_for_timeout(400)
+        await baixar(pg, '#btnConfirmControlSheet', 'folha_oimsf')
+        guardado = await pg.evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])")
+        checar('Ana' not in guardado and 'Igor' not in guardado, 'v11.9: dados de aluno gravados no navegador')
+        checar('Destaque' in guardado, 'v11.9: o título do certificado não ficou salvo nos ajustes')
 
         cel = await nova_pagina(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
         checar(not await cel.evaluate('document.documentElement.scrollWidth > window.innerWidth'),
