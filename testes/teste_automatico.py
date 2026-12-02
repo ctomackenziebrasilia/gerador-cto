@@ -293,7 +293,17 @@ async def main():
         await pg.fill('#cfgLocationDate', 'Brasília, dezembro de 2026')
         await pg.fill('#cfgHistIntro', 'Este documento apresenta o histórico de participação do(a) estudante nas Olimpíadas do '
                       'Conhecimento realizadas ao longo do ano de {ANO}, registrando as competições das quais participou e as respectivas premiações obtidas.')
+        # v11.12: tamanho da rubrica (imagem fictícia de 1 pixel, só para o teste)
+        import base64
+        rub = SAIDA / 'rubrica_ficticia.png'
+        rub.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='))
+        await pg.set_input_files('#InputUploadSig1', str(rub))
+        await pg.evaluate("() => { const e = document.getElementById('cfgSigScale'); e.value = 150; e.dispatchEvent(new Event('input')); }")
         await pg.wait_for_timeout(500)
+        alt = await pg.evaluate("[...document.querySelectorAll('#previewScaleContainer img')].map(i => i.style.height).filter(h => h)")
+        checar('60px' in alt and (await pg.inner_text('#cfgSigScaleLabel')) == '150%',
+               f'Tamanho da rubrica: 150% deveria dar 60 px ({alt})')
+        info['tamanho_rubrica'] = f'150% → {sorted(set(alt))}'
         doc = await pg.inner_text('#previewScaleContainer')
         checar('Destaque Olímpico' in doc.title() or 'DESTAQUE OLÍMPICO' in doc.upper(), 'Título do certificado não mudou')
         checar('certifica que' in doc and 'PRATA NACIONAL' in doc.upper() and 'PRATA REGIONAL' in doc.upper(),
@@ -315,6 +325,7 @@ async def main():
         guardado = await pg.evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])")
         checar('Ana' not in guardado and 'Igor' not in guardado, 'v11.9: dados de aluno gravados no navegador')
         checar('Destaque' in guardado, 'v11.9: o título do certificado não ficou salvo nos ajustes')
+        checar('data:image' not in guardado, 'v11.12: a rubrica foi gravada no navegador')
 
         cel = await nova_pagina(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
         checar(not await cel.evaluate('document.documentElement.scrollWidth > window.innerWidth'),
