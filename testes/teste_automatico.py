@@ -361,6 +361,47 @@ async def main():
         checar('Destaque' in guardado, 'v11.9: o título do certificado não ficou salvo nos ajustes')
         checar('data:image' not in guardado, 'v11.12: a rubrica foi gravada no navegador')
 
+        # v12.1: predefinições salvas (salvar, trocar, aplicar, exportar, excluir, importar)
+        await pg.click('[data-view-target="config"]')
+        await pg.fill('#presetName', 'Teste Destaque')
+        await pg.click('#btnPresetSave')
+        await pg.wait_for_timeout(300)
+        await pg.fill('#cfgCertTitle', 'Outro título qualquer')
+        await pg.select_option('#presetSelect', 'Teste Destaque')
+        await pg.click('#btnPresetApply')
+        await pg.wait_for_timeout(500)
+        tit = await pg.input_value('#cfgCertTitle')
+        checar(tit.startswith('Certificado de Destaque'), f'v12.1: aplicar a predefinição não voltou o título ({tit})')
+        checar(await pg.is_checked('#cfgUseCustomText') and 'reconhecimento' in await pg.input_value('#cfgCustomText'),
+               'v12.1: a predefinição não guardou o texto manual do certificado')
+        async with pg.expect_download() as dl:
+            await pg.click('#btnPresetExport')
+        arq = SAIDA / 'predefinicoes_teste.json'
+        await (await dl.value).save_as(str(arq))
+        conteudo = arq.read_text(encoding='utf-8')
+        checar('Teste Destaque' in conteudo and 'data:image' not in conteudo and 'Ana' not in conteudo,
+               'v12.1: arquivo exportado com conteúdo inesperado (rubrica ou aluno)')
+        pg.once('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        await pg.click('#btnPresetDelete')
+        await pg.wait_for_timeout(300)
+        n_opc = await pg.evaluate("document.getElementById('presetSelect').options.length")
+        checar(n_opc == 1, f'v12.1: excluir não removeu a predefinição ({n_opc} opções)')
+        await pg.set_input_files('#presetImportInput', str(arq))
+        await pg.wait_for_timeout(500)
+        n_opc = await pg.evaluate("document.getElementById('presetSelect').options.length")
+        checar(n_opc == 2, f'v12.1: importar não trouxe a predefinição de volta ({n_opc} opções)')
+        await pg.select_option('#presetSelect', '__padrao__')
+        await pg.click('#btnPresetApply')
+        await pg.wait_for_timeout(400)
+        checar((await pg.input_value('#cfgCertTitle')) == 'Certificado de Mérito Olímpico', 'v12.1: "Padrão do Gerador" não restaurou o título')
+        guardado = await pg.evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])")
+        checar('Ana' not in guardado and 'data:image' not in guardado, 'v12.1: dados de aluno ou rubrica gravados com as predefinições')
+        info['predefinicoes'] = 'salvar, aplicar, exportar, excluir, importar e padrão OK'
+        await pg.select_option('#presetSelect', 'Teste Destaque')
+        await pg.click('#btnPresetApply')
+        await pg.wait_for_timeout(400)
+        await pg.click('[data-view-target="alunos"]')
+
 
         # v12: certificado de monitoria (aba Monitoria)
         pg = await nova_pagina(criar_planilha_monitoria(), viewport={'width': 1400, 'height': 900})
