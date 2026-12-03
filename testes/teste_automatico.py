@@ -10,7 +10,7 @@ abre o index.html local num navegador invisível, servindo as bibliotecas de ven
 e confere: carregamento, PDFs (certificado, histórico, todos), folha de controle com
 3 mesas, Painel de Consulta sem e-mails/termo/turma, nada gravado no navegador,
 janela de e-mails com escolha de olimpíadas, filtro de várias olimpíadas no painel,
-ordem por premiações (v11.9), título/assinatura única/texto do histórico (v11.9), celular sem rolagem lateral, proteção contra HTML vindo da planilha e console sem erros.
+ordem por premiações (v11.9), título/assinatura única/texto do histórico (v11.9), certificado e e-mails de monitoria (v12), celular sem rolagem lateral, proteção contra HTML vindo da planilha e console sem erros.
 Termina com "TUDO CERTO" ou com a lista de falhas.
 """
 import asyncio, json, os, re, sys
@@ -70,6 +70,36 @@ def criar_planilha(trocar_colunas=False, extras=None):
             ws.cell(row=4 + i, column=j, value=v)
     caminho = SAIDA / ('planilha_colunas_trocadas.xlsx' if trocar_colunas else
                        'planilha_ficticia_oimsf.xlsx' if extras else 'planilha_ficticia.xlsx')
+    wb.save(caminho)
+    return str(caminho)
+
+
+# v12: aba Monitoria (uma linha por aluno, atividade e ano). Linhas 8 a 10 têm erro de propósito.
+CAB_MONITORIA = ['E-MAIL ALUNO', 'ALUNO', 'ATIVIDADE', 'INÍCIO', 'FIM', 'HORAS', 'E-MAIL 1', 'E-MAIL 2', 'OBSERVAÇÃO']
+
+
+def criar_planilha_monitoria():
+    import datetime as dt
+    wb = openpyxl.load_workbook(criar_planilha())
+    ws = wb.create_sheet('Monitoria')
+    ws['A1'] = 'Planilha FICTÍCIA de teste'
+    for j, h in enumerate(CAB_MONITORIA, 1):
+        ws.cell(row=3, column=j, value=h)
+    linhas = [
+        (12345, 'Ana Fictícia Souza', 'Monitoria Acadêmica', dt.date(2025, 3, 10), dt.date(2025, 11, 19), 105, 'resp1@exemplo.invalid', 'resp2@exemplo.invalid'),
+        (12345, 'Ana Fictícia Souza', 'Monitoria Acadêmica', dt.date(2026, 3, 2), dt.date(2026, 11, 27), 120, 'resp1@exemplo.invalid', ''),
+        (23456, 'Bruno Teste Lima', 'Monitoria de Xadrez', dt.date(2025, 4, 1), dt.date(2025, 11, 28), 40.5, '', 'b@exemplo.invalid'),
+        (34567, 'Carla <b>Exemplo</b>', 'Monitoria de Xadrez', '05/05/2025', '30/06/2025', '21', '', ''),
+        (45678, 'Daniel Modelo', 'Monitoria Acadêmica', dt.date(2025, 11, 10), dt.date(2026, 3, 20), 60, '', ''),  # anos diferentes
+        (56789, 'Eduardo Ficção', 'Monitoria Acadêmica', dt.date(2025, 6, 1), dt.date(2025, 5, 1), 10, '', ''),   # FIM antes
+        (23456, 'Bruno Teste Lima', 'Monitoria de Xadrez', dt.date(2025, 4, 1), dt.date(2025, 11, 28), 40, '', ''),  # repetida
+    ]
+    for i, linha in enumerate(linhas):
+        for j, v in enumerate(linha, 1):
+            c = ws.cell(row=4 + i, column=j, value=v)
+            if isinstance(v, dt.date):
+                c.number_format = 'dd/mm/yyyy'
+    caminho = SAIDA / 'planilha_ficticia_monitoria.xlsx'
     wb.save(caminho)
     return str(caminho)
 
@@ -330,6 +360,90 @@ async def main():
         checar('Ana' not in guardado and 'Igor' not in guardado, 'v11.9: dados de aluno gravados no navegador')
         checar('Destaque' in guardado, 'v11.9: o título do certificado não ficou salvo nos ajustes')
         checar('data:image' not in guardado, 'v11.12: a rubrica foi gravada no navegador')
+
+
+        # v12: certificado de monitoria (aba Monitoria)
+        pg = await nova_pagina(criar_planilha_monitoria(), viewport={'width': 1400, 'height': 900})
+        badge = await pg.text_content('#syncText')
+        checar('4 de monitoria' in badge, f'Monitoria: o indicador da planilha não mostra as linhas de monitoria ({badge})')
+        await pg.click('#tabModeMon')
+        await pg.wait_for_timeout(600)
+        cont = await pg.inner_text('#studentCounterBadge')
+        checar(cont.startswith('4 '), f'Monitoria: deveriam aparecer 4 certificados ({cont})')
+        problemas = await pg.inner_text('#monIssuesBox')
+        checar('3 linhas' in problemas and 'Linha 8' in problemas and 'anos diferentes' in problemas
+               and 'FIM antes' in problemas and 'repete a linha 6' in problemas,
+               f'Monitoria: aviso das linhas com problema incompleto ({problemas[:200]})')
+        checar(not await pg.is_visible('#filterOlympBtn') and not await pg.is_visible('#sortMode') and await pg.is_visible('#filterAtividade'),
+               'Monitoria: filtros de olimpíada/ranking visíveis ou filtro de atividade escondido')
+        checar(not await pg.evaluate("!!document.querySelector('#studentListContainer b')"),
+               'Monitoria: HTML da planilha foi interpretado (falha no escapeHtml)')
+        doc = (await pg.inner_text('#previewScaleContainer')).replace('\xa0', ' ')
+        checar('CERTIFICADO DE MONITORIA' in doc.upper() and 'de 10 de março a 19 de novembro de 2025' in doc
+               and '105 (cento e cinco) horas' in doc and 'monitoria acadêmica' in doc and 'Presbiteriano Mackenzie Brasília certifica que' in doc,
+               f'Monitoria: texto do certificado inesperado ({doc[:300]})')
+        await pg.screenshot(path=str(SAIDA / '9_monitoria.png'))
+        await baixar(pg, '#btnPrintSingle', 'monitoria_certificado')
+        checar('Certificado_Monitoria_Ana_Ficticia_Souza_Academica_2025' in info.get('monitoria_certificado', ''),
+               f'Monitoria: nome do PDF inesperado ({info.get("monitoria_certificado")})')
+        cargas = await pg.evaluate("[monCargaText(1), monCargaText(221), monCargaText(40.5), monCargaText(1000), monPeriodText({y:2025,m:3,d:1},{y:2025,m:3,d:28}).replace(/\u00a0/g, ' ')]")
+        checar(cargas == ['1 (uma) hora', '221 (duzentas e vinte e uma) horas', '40,5 (quarenta horas e trinta minutos)',
+                          '1000 (mil) horas', 'de 1º a 28 de março de 2025'], f'Monitoria: extenso/período inesperado ({cargas})')
+        info['monitoria_extenso'] = ' | '.join(cargas)
+        await pg.select_option('#filterYear', '2025')
+        await pg.select_option('#filterAtividade', 'Monitoria de Xadrez')
+        await pg.wait_for_timeout(400)
+        cont = await pg.inner_text('#studentCounterBadge')
+        checar(cont.startswith('2 '), f'Monitoria: 2025 + Xadrez deveria dar 2 certificados ({cont})')
+        doc = await pg.inner_text('#previewScaleContainer')
+        checar('40,5 (quarenta horas e trinta minutos)' in doc and 'monitoria de xadrez' in doc,
+               'Monitoria: horas com fração ou atividade de xadrez fora do texto')
+        await pg.screenshot(path=str(SAIDA / '10_monitoria_xadrez.png'))
+        await pg.select_option('#filterAtividade', 'Todas')
+        await pg.wait_for_timeout(300)
+        await baixar(pg, '#btnExportZip', 'monitoria_zip', menu=True)
+        # e-mails da monitoria
+        await pg.click('#btnOpenEmailModal')
+        await pg.wait_for_timeout(500)
+        checar(not await pg.is_visible('#emailOlympDetails'), 'Monitoria: escolha de olimpíadas apareceu na janela de e-mails')
+        pos = await pg.inner_text('#sendPosLabel')
+        checar(pos.endswith('de 3'), f'Monitoria: fila de e-mails de 2025 deveria ter 3 certificados ({pos})')
+        para = await pg.input_value('#emailToField')
+        assunto = await pg.input_value('#emailSubjectField')
+        corpo = await pg.input_value('#emailBodyField')
+        checar('12345@mackenzista.com.br' in para.replace('000', '') or '00012345@mackenzista.com.br' in para, f'Monitoria: e-mail do aluno ausente ({para})')
+        checar('resp1@exemplo.invalid' in para and 'resp2@exemplo.invalid' in para, f'Monitoria: responsáveis ausentes ({para})')
+        checar(assunto.startswith('Certificado de Monitoria — Ana'), f'Monitoria: assunto inesperado ({assunto})')
+        checar('105 (cento e cinco) horas' in corpo and '10 de março a 19 de novembro de 2025' in corpo and 'monitoria acadêmica' in corpo,
+               'Monitoria: mensagem do e-mail sem período, horas ou atividade')
+        info['monitoria_email'] = f'{pos} | {assunto}'
+        await pg.click('#btnSendMarkNext')
+        await pg.wait_for_timeout(200)
+        checar((await pg.inner_text('#sendSentCount')) == '1', 'Monitoria: contador de enviados não subiu')
+        await pg.screenshot(path=str(SAIDA / '11_monitoria_email.png'))
+        await pg.click('#btnCloseEmailModal')
+        # a marcação da monitoria não pode marcar a Ana nas premiações
+        await pg.click('#tabModeCert')
+        await pg.wait_for_timeout(500)
+        cont = await pg.inner_text('#studentCounterBadge')
+        checar(cont.startswith('9 ') or 'aluno' in cont, f'Voltar ao Certificado: lista inesperada ({cont})')
+        checar(await pg.is_visible('#filterOlympBtn') and not await pg.is_visible('#monIssuesBox'),
+               'Voltar ao Certificado: filtros não voltaram ao normal')
+        enviados = await pg.evaluate("groupedStudents.filter(isStudentSent).map(s => s.aluno)")
+        checar(not enviados, f'Monitoria: marcação de envio vazou para as premiações ({enviados})')
+        guardado = await pg.evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])")
+        checar('Ana' not in guardado and 'Bruno' not in guardado and 'exemplo' not in guardado and 'Xadrez' not in guardado,
+               'Monitoria: dados de aluno gravados no navegador')
+        checar('Certificado de Monitoria' not in guardado or 'monTitle' in guardado, 'Monitoria: armazenamento inesperado')
+        # Painel de Consulta não leva a monitoria e não mostra o botão
+        await pg.click('#btnMoreMenu')
+        await pg.click('#btnOpenExportPanel')
+        await pg.wait_for_timeout(400)
+        painel = await baixar(pg, '#btnConfirmExportPanel', 'painel_monitoria')
+        if painel:
+            txt = painel.read_text(encoding='utf-8')
+            m = re.search(r'window\.CTO_READONLY = (\{.*?\});?\s*</script>', txt, re.S)
+            checar(m and 'Xadrez' not in m.group(1) and 'Monitoria' not in m.group(1), 'Painel: levou dados da monitoria')
 
         cel = await nova_pagina(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
         checar(not await cel.evaluate('document.documentElement.scrollWidth > window.innerWidth'),
