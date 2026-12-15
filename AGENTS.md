@@ -4,14 +4,16 @@ Gerador de Certificados e Histórico Olímpico do CTO (Colégio Presbiteriano Ma
 Site: https://ctomackenziebrasilia.github.io/gerador-cto/ (GitHub Pages, branch `main`, raiz).
 
 A documentação completa (regras, layouts aprovados, decisões, histórico) fica no projeto interno do CTO,
-fora deste repositório. Peça ao responsável o arquivo `Documentacao_Geral_CTO.md` antes de mudanças grandes.
+fora deste repositório. Antes de mudanças grandes, peça ao responsável os arquivos `00-MAPA.md`,
+`INSTRUCOES-PARA-IA.md`, `DECISOES.md`, `documentacao-tecnica.md` e `guias/manutencao.md`.
 Responda em português do Brasil, em linguagem simples: o responsável não é programador.
 
 ## Regras que nenhuma mudança pode quebrar
 1. **Repositório público: nunca enviar dados de alunos.** Nada de planilhas, PDFs, CSVs, ZIPs, Painéis
    exportados ou rubricas (imagens de assinatura). Testar só com dados fictícios (ver `testes/`).
 2. **Privacidade:** planilha, rubricas e dados de alunos ficam só na memória da aba. Não gravar nada disso
-   em `localStorage`, `sessionStorage`, IndexedDB ou cookies. O que pode ser salvo está na documentação (2.5).
+   em `localStorage`, `sessionStorage`, IndexedDB ou cookies. O que pode ser salvo está na
+   `documentacao-tecnica.md` (2.5).
 3. **Colunas da aba `Geral` são lidas pela posição** (A–L, dados a partir da linha 4). Não presumir outra ordem.
 4. **Segurança:**
    - todo texto vindo da planilha passa por `escapeHtml()` antes de virar HTML;
@@ -36,7 +38,7 @@ Responda em português do Brasil, em linguagem simples: o responsável não é p
   começando pela versão (ex.: `v11.5: …`).
 
 ## Antes de publicar
-1. Rodar o teste automático (`testes/LEIAME.md`) ou seguir o checklist manual da documentação (6.6).
+1. Rodar o teste automático (`testes/LEIAME.md`) ou seguir o checklist manual (6.6, em `guias/manutencao.md`).
 2. Console do navegador (F12) sem erros vermelhos.
 3. Conferir que a CSP, os `integrity` e o `escapeHtml` continuam no arquivo.
-4. Depois de publicar, o responsável atualiza o arquivo do Gerador e a documentação no projeto interno.
+4. Depois de publicar, atualizar no projeto interno o `gerador.html`, o `REGISTRO.md` e o `STATUS.md`.
