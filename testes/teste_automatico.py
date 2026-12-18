@@ -120,20 +120,20 @@ async def main():
             if u.startswith(URL_VENDOR):
                 await r.fulfill(path=str(RAIZ / 'vendor' / u.rsplit('/', 1)[1]),
                                 headers={'Content-Type': 'application/javascript', 'Access-Control-Allow-Origin': '*'})
-            elif u.startswith('http://teste.local/'):
+            elif u.startswith(('http://teste.local/', 'http://localhost/')):
                 await r.fulfill(path=str(RAIZ / 'index.html'), headers={'Content-Type': 'text/html'})
             elif 'fonts.g' in u:
                 await r.fulfill(body='', headers={'Content-Type': 'text/css', 'Access-Control-Allow-Origin': '*'})
             else:
                 await r.abort()
 
-        async def nova_pagina(arquivo=None, **kw):
+        async def nova_pagina(arquivo=None, url='http://teste.local/index.html', **kw):
             ctx = await navegador.new_context(accept_downloads=True, **kw)
             pg = await ctx.new_page()
             await pg.route('**/*', rota)
             pg.on('pageerror', lambda e: falhas.append(f'Erro de JavaScript: {e}'))
             pg.on('console', lambda m: avisos.append(m.text) if m.type == 'error' else None)
-            await pg.goto('http://teste.local/index.html')
+            await pg.goto(url)
             await pg.wait_for_timeout(1200)
             await pg.set_input_files('#GlobalQuickFileInput', arquivo or xlsx)
             await pg.wait_for_timeout(1500)
@@ -250,6 +250,131 @@ async def main():
         checar('Ana' not in guardado and 'exemplo' not in guardado and 'Matem' not in guardado,
                'E-mails: dados gravados no navegador')
         await pg.screenshot(path=str(SAIDA / '4_emails.png'))
+
+        # v12.3: pacote para o envio em massa (PDF em anexo, pelo Power Automate)
+        import zipfile
+        pg = await nova_pagina(viewport={'width': 1400, 'height': 900})
+        perguntas = []
+        async def aceitar(d):
+            perguntas.append(d.message)
+            await d.accept()
+        pg.on('dialog', aceitar)
+        await pg.evaluate("""() => {  // casos difíceis: nome de arquivo repetido, e-mail inválido e dois e-mails na mesma célula
+            const b = rawRecords.find(r => r.aluno === 'Bruno Teste Lima');
+            rawRecords.push({ ...b, aluno: 'Bruno Testé Lima', email: 'x@exemplo.invalid', email1: 'sem-arroba', email2: 'y@exemplo.invalid; z@exemplo.invalid' });
+            rawRecords.push({ ...b, aluno: 'Zeca Sem Correio', email: '', email1: 'errado@', email2: '' });
+            setDocMode('historico'); applyFilters(); }""")
+        await pg.click('#btnOpenEmailModal')
+        checar(not await pg.is_visible('#bulkDetails'), 'Envio em massa: deveria ficar escondido para quem não ligou')
+        await pg.click('#btnCloseEmailModal') if await pg.query_selector('#btnCloseEmailModal') else await pg.evaluate('closeEmailComposerModal()')
+        await pg.evaluate("location.hash = '#envio'")
+        await pg.wait_for_timeout(300)
+        await pg.click('#btnOpenEmailModal')
+        await pg.click('#bulkDetails summary')
+        await pg.wait_for_timeout(300)
+        checar((await pg.inner_text('#bulkCount')) == '10', 'Pacote: deveria contar 10 alunos na fila')
+        checar((await pg.inner_text('#bulkDocLabel')) == 'Histórico Olímpico', 'Pacote: documento errado na janela')
+        await pg.screenshot(path=str(SAIDA / '4b_pacote.png'))
+        await pg.click('#btnSendMarkNext')  # um aluno já enviado fica fora do pacote
+        async with pg.expect_download(timeout=180000) as baixado:
+            await pg.click('#btnBulkPackage')
+        arq = SAIDA / 'pacote_envio.zip'
+        await (await baixado.value).save_as(str(arq))
+        with zipfile.ZipFile(arq) as z:
+            nomes = z.namelist()
+            bruto = z.read('Envio_CTO/lista.json')
+            lista = json.loads(bruto)
+            itens = lista['itens']
+            checar(all(b < 128 for b in bruto), 'Pacote: lista.json com caractere fora do ASCII')
+            checar(lista['total'] == len(itens) == 8, f'Pacote: deveria ter 8 e-mails (tem {len(itens)})')
+            checar('Envio_CTO/enviados/LEIA-ME.txt' in nomes, 'Pacote: falta a pasta enviados')
+            checar(len({i['pdf'].lower() for i in itens}) == 8, 'Pacote: nomes de PDF repetidos')
+            checar(all(z.read('Envio_CTO/pdfs/' + i['pdf'])[:5] == b'%PDF-' for i in itens), 'Pacote: PDF ausente ou inválido')
+            por = {i['aluno']: i for i in itens}
+            checar(por['Bruno Testé Lima']['para'] == 'x@exemplo.invalid;y@exemplo.invalid;z@exemplo.invalid', 'Pacote: destinatários errados')
+            checar('&lt;b&gt;' in por['Carla <b>Exemplo</b>']['corpo'], 'Pacote: mensagem sem escapeHtml')
+            checar('segue em anexo' in itens[0]['corpo'], 'Pacote: mensagem não cita o anexo')
+            conf = z.read('Envio_CTO/conferencia.csv').decode('utf-8-sig')
+            checar('Zeca Sem Correio' in conf and 'NÃO VAI' in conf, 'Pacote: conferência não lista quem ficou de fora')
+            checar('Zeca Sem Correio' not in por, 'Pacote: aluno sem e-mail entrou na lista')
+        guardado = await pg.evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])")
+        checar('Bruno' not in guardado and 'exemplo' not in guardado, 'Pacote: dados gravados no navegador')
+        info['pacote'] = perguntas[-1].replace('\n', ' | ')
+
+        # v12.4: envio com um clique. A pasta do OneDrive é trocada por uma pasta interna do navegador (OPFS).
+        pg = await nova_pagina(url='http://localhost/index.html#envio', viewport={'width': 1400, 'height': 950})
+        respostas = []
+        async def responder(d):
+            respostas.append(d.message)
+            await (d.accept('ENVIAR') if d.type == 'prompt' else d.accept())
+        pg.on('dialog', responder)
+        await pg.evaluate("""() => { window.__nome = 'Outra';
+            window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(window.__nome, { create: true });
+            window.__tudo = async () => { const o = {}; const anda = async (d, c) => { for await (const [n, h] of d.entries()) {
+                if (h.kind === 'directory') await anda(h, c + n + '/');
+                else { const b = new Uint8Array(await (await h.getFile()).arrayBuffer()); let t = ''; for (const x of b) t += String.fromCharCode(x); o[c + n] = btoa(t); } } };
+              await anda(await (await navigator.storage.getDirectory()).getDirectoryHandle('Envio_CTO_Automatico'), '/Envio_CTO_Automatico/'); return o; };
+            setDocMode('historico'); applyFilters(); }""")
+        checar('#envio' not in pg.url, 'Envio automático: o endereço deveria perder o #envio')
+        await pg.click('#btnOpenEmailModal')
+        await pg.click('#bulkDetails summary')
+        await pg.click('#btnBulkConnect')
+        await pg.wait_for_timeout(400)
+        checar(not await pg.is_visible('#bulkReady'), 'Envio automático: aceitou pasta com outro nome')
+        await pg.evaluate("window.__nome = 'Envio_CTO_Automatico'")
+        await pg.click('#btnBulkConnect')
+        await pg.wait_for_timeout(600)
+        checar(await pg.is_visible('#bulkReady'), 'Envio automático: pasta não conectou')
+        await pg.click('#btnBulkTest')
+        await pg.wait_for_timeout(300)
+        checar(len(json.loads(__import__('base64').b64decode((await pg.evaluate('__tudo()'))['/Envio_CTO_Automatico/pedido.json']))) == 1, 'Envio automático: pediu envio sem e-mail preenchido')
+        await pg.fill('#bulkMail', 'equipe@exemplo.invalid')
+        async def esperar(cond, limite=180):  # a CSP impede o wait_for_function
+            for _ in range(limite * 5):
+                if await pg.evaluate(cond):
+                    return
+                await pg.wait_for_timeout(200)
+            falhas.append(f'Envio automático: tempo esgotado ({cond})')
+        async def pedir(botao, nome):
+            await pg.click(botao)
+            await esperar("!bulkBusy && document.getElementById('btnBulkSend').disabled")
+            (SAIDA / nome).write_text(json.dumps(await pg.evaluate('__tudo()')), encoding='utf-8')
+        async def situacao(novo):
+            await pg.evaluate("async o => { const p = await bulkRead('pedido.json'); await bulkWrite('pedido.json', bulkJson({ ...p, ...o })); await bulkRefresh(); }", novo)
+            return await pg.inner_text('#bulkStatus')
+        await pedir('#btnBulkTest', 'auto_teste.json')
+        checar(not respostas, 'Envio automático: o teste não deveria pedir confirmação')
+        await pg.screenshot(path=str(SAIDA / '4c_automatico.png'))
+        checar('3 enviados' in await situacao({'status': 'concluido', 'enviados': 3, 'falhas': [], 'sem_pdf': []}), 'Envio automático: resultado do teste não aparece')
+        await pedir('#btnBulkSend', 'auto_envio.json')
+        checar('ENVIO REAL' in respostas[-1], 'Envio automático: envio real sem confirmação')
+        pedido = await pg.evaluate("bulkRead('pedido.json')")
+        checar(pedido['status'] == 'novo' and pedido['total'] == 8, f'Envio automático: pedido errado ({pedido})')
+        # o fluxo enviou 6, falhou em 1 e não achou 1: a nova tentativa leva só esses 2
+        itens = (await pg.evaluate("p => bulkRead(`lotes/${p}/lista.json`)", pedido['lote']))['itens']
+        await pg.evaluate("""async a => { const d = await (await (await bulkDir.getDirectoryHandle('lotes')).getDirectoryHandle(a.l)).getDirectoryHandle('pdfs');
+            for (const n of a.n) await d.removeEntry(n); }""", {'l': pedido['lote'], 'n': [i['pdf'] for i in itens[:6]]})
+        texto = await situacao({'status': 'concluido', 'enviados': 6, 'falhas': [itens[6]['pdf']], 'sem_pdf': [itens[7]['pdf']]})
+        checar('6 enviados, 1 com falha, 1 sem PDF' in texto and await pg.is_visible('#btnBulkResume'), f'Envio automático: situação errada ({texto})')
+        await pg.click('#btnBulkResume')
+        await esperar("!bulkBusy && document.getElementById('btnBulkSend').disabled")
+        pedido = await pg.evaluate("bulkRead('pedido.json')")
+        checar(pedido['total'] == 2 and pedido['rodada'] == 2, f'Envio automático: nova tentativa errada ({pedido})')
+        # cancelar no meio não deixa pedido nem arquivos
+        await situacao({'status': 'concluido', 'enviados': 2, 'falhas': [], 'sem_pdf': []})
+        antes = len(await pg.evaluate('__tudo()'))
+        await pg.click('#btnBulkSend')
+        await pg.wait_for_selector('#btnCancelZip', state='visible')
+        await pg.click('#btnCancelZip')
+        await esperar('!bulkBusy')
+        checar(len(await pg.evaluate('__tudo()')) == antes, 'Envio automático: cancelar deixou arquivos')
+        checar((await pg.evaluate("bulkRead('pedido.json')"))['status'] == 'concluido', 'Envio automático: cancelar mudou o pedido')
+        guardado = await pg.evaluate("JSON.stringify(Object.entries(localStorage))")
+        checar('Bruno' not in guardado and 'Ana' not in guardado, 'Envio automático: dados de aluno no navegador')
+        await pg.click('#btnBulkHide')
+        await pg.wait_for_timeout(300)
+        checar(not await pg.is_visible('#bulkDetails'), 'Envio automático: não escondeu')
+        info['envio_automatico'] = texto
 
         # v11.8: filtro de olimpíadas do painel lateral com várias escolhas
         pg = await nova_pagina(viewport={'width': 1400, 'height': 900})
